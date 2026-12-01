@@ -11,7 +11,7 @@ CarWithin 在同一台 Android 手机上接收系统 CarLife 画面，支持手�
 同机 CarLife 需要本机车联组件提供 CarLife 服务端，支持以下三种方式（启动时自动识别，按 `OPPO Car+ > vivo Jovi InCar > 百度 CarLife+` 优先选用，也可在「设置 → 本机 CarLife」手动切换）：
 
 - **OPPO Car+**：系统自带（`com.oplus.ocar`），无需额外安装，首版以此为测试环境。
-- **vivo Jovi InCar**：系统自带（`com.vivo.carlauncher` + `com.baidu.carlife.vivo`），无需额外安装、无需 Root/ADB、无需开关个人热点；连上任意蓝牙设备（如摩托车辆蓝牙或头盔耳机）后即可通过 WLAN 直连出原生 Jovi InCar 界面。
+- **vivo Jovi InCar**：系统自带（`com.vivo.carlauncher` + `com.baidu.carlife.vivo`），无需额外安装；连上任意蓝牙设备（如摩托车辆蓝牙或头盔耳机）后即可通过 WLAN 直连出原生 Jovi InCar 界面。
 - **独立版百度 CarLife+**（通用 Android 手机适配）：安装官方独立版「[百度 CarLife+](https://mobile.baidu.com/item?pid=1486333)」（包名 `com.baidu.carlife`，已实测 `v8.9.5`），无需 Root、无需 ADB、不依赖蓝牙与厂商车联框架。
 
 **说明**：同机运行 Jovi InCar / Car+ 时，系统音频可能会被 `REMOTE_SUBMIX` 路由拦截；本版已支持接收 CarLife 的媒体与导航语音（`MEDIA` / `TTS`）通道并显式路由至物理输出（蓝牙耳机/音响 > 有线/USB > 手机扬声器）。其他品牌手机自带车联仍需对应真机验证与适配。
@@ -23,7 +23,7 @@ CarWithin 在同一台 Android 手机上接收系统 CarLife 画面，支持手�
 3. 在 CarWithin 首页打开「当前输出」，选择仪表类型，扫描并连接自己的仪表。首次扫描按系统提示授予附近设备或位置权限。
 4. 回首页确认卡片副标题已识别为「OPPO Car+」、「vivo Jovi InCar」或「百度 CarLife+」（如需切换，可在右上角「设置 → 本机 CarLife」选择），点「启动本机 CarLife」。
    - **OPPO Car+**：进入 Car+ 后可回 CarWithin 查看界面或切换全屏。
-   - **vivo Jovi InCar**：确保手机已连接任意蓝牙设备且 WLAN 已开启（无需开个人热点）。点启动后 CarWithin 会自动跳转到 vivo「WLAN 直连」页，点击一次 **「开始连接」**，连通后 CarWithin 会自动切回前台出画；若停留超过 10 秒才点「开始连接」，建议在系统「应用管理 → CarWithin → 权限」中允许 **「后台弹出界面」** 以保证自动切回（否则手动返回一次 CarWithin 即可）。已记住车辆蓝牙且端口仍在监听时会自动热重连，无需再次点击。
+   - **vivo Jovi InCar**：确保手机已连接任意蓝牙设备且 WLAN 已开启。点启动后 CarWithin 会自动跳转到 vivo「WLAN 直连」页，点击一次 **「开始连接」**，连通后 CarWithin 会自动切回前台出画；若停留超过 10 秒才点「开始连接」，建议在系统「应用管理 → CarWithin → 权限」中允许 **「后台弹出界面」** 以保证自动切回（否则手动返回一次 CarWithin 即可）。已记住车辆蓝牙且端口仍在监听时会自动热重连，无需再次点击。
    - **百度 CarLife+**：CarWithin 会自动拉起百度 CarLife+，协商出画后尝试自动切回 CarWithin；停止后再次启动时，如本机端口仍在监听会直接热重连而不弹出 CarLife+ 界面。部分国产系统（例如 vivo OriginOS）首次拉起独立版 CarLife+ 时，系统可能弹出「使用智能车载 / 使用其他车载」选择框，请选择**「使用其他车载」**。
 5. 应用会向已连接的仪表发送画面，后续启动也会尝试重连上次成功连接的仪表。无画面时，从「当前输出」先测试动态测试图。使用结束后，在首页停止 CarLife。
 
