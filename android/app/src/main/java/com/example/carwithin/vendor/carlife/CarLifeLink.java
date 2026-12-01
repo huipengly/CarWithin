@@ -370,7 +370,12 @@ public final class CarLifeLink {
                 dispatch(f);
             }
         } catch (java.net.SocketException e) {
-            why = ch + " 通道被本端关闭（" + e.getMessage() + "）";
+            String msg = e.getMessage();
+            if (msg != null && msg.toLowerCase(java.util.Locale.US).contains("reset")) {
+                why = ch + " 通道被手机端重置（" + msg + "）";
+            } else {
+                why = ch + " 通道被本端关闭（" + msg + "）";
+            }
         } catch (Exception e) {
             why = ch + " 通道异常：" + e;
         }
@@ -397,7 +402,10 @@ public final class CarLifeLink {
                 }
                 byte[] body = f.body;
                 if (encryptionOn && body.length > 0) {
-                    body = tryDecrypt(body, "VIDEO");
+                    body = tryDecryptVideo(body);
+                    if (body == null) {
+                        return;
+                    }
                 }
                 if (body.length == 0) {
                     return;
@@ -802,6 +810,7 @@ public final class CarLifeLink {
     // ------------------------------------------------------------ 加密
 
     private int decryptFallbacks;
+    private int videoDecryptDrops;
 
     /** 尝试解密；失败时按明文返回（对端可能未加密某些消息，需要容错）。 */
     private byte[] tryDecrypt(byte[] body, String what) {
@@ -814,6 +823,27 @@ public final class CarLifeLink {
             }
             return body;
         }
+    }
+
+    /** 视频帧解密：失败且不像明文 Annex-B 时直接丢弃，避免密文触发解码格式异常。 */
+    private byte[] tryDecryptVideo(byte[] body) {
+        try {
+            return aes(Cipher.DECRYPT_MODE, body);
+        } catch (Exception e) {
+            if (looksLikeAnnexB(body)) {
+                return body;
+            }
+            if (videoDecryptDrops < 5) {
+                videoDecryptDrops++;
+                d("视频帧解密失败，丢弃该帧 长度=" + body.length + " " + e);
+            }
+            return null;
+        }
+    }
+
+    private static boolean looksLikeAnnexB(byte[] b) {
+        return b.length >= 5 && b[0] == 0 && b[1] == 0
+                && (b[2] == 1 || (b[2] == 0 && b[3] == 1));
     }
 
     private byte[] aes(int mode, byte[] in) throws Exception {

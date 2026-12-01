@@ -6,14 +6,25 @@ CarWithin receives the system CarLife interface on the same Android phone and pr
 
 ## Download and install
 
-Choose a version with an Android APK from [GitHub Releases](https://github.com/xmz28/CarWithin/releases), then open the APK and follow the Android installation prompts. The minimum installation target is Android 8.0 (API 26). Same-phone CarLife also requires a compatible system car connectivity component. The first version was tested with OPPO Car+. Compatibility with other phones, OS versions, and Car+ versions requires device testing.
+Choose a version with an Android APK from [GitHub Releases](https://github.com/xmz28/CarWithin/releases), then open the APK and follow the Android installation prompts. The minimum installation target is Android 8.0 (API 26).
+
+Same-phone CarLife requires a local CarLife host on the phone. CarWithin automatically detects the installed host (preferring OPPO Car+ when both are present):
+
+- **OPPO Car+**: Built-in system component (`com.oplus.ocar`), used as the primary test environment for the first release.
+- **Standalone Baidu CarLife+** (for general Android phones): Install the official standalone [Baidu CarLife+](https://mobile.baidu.com/item?pid=1486333) (`com.baidu.carlife`, verified with `v8.9.5`). No Root, ADB, or OEM car-link framework is required.
+
+**TODO: OEM-customized CarLife+ variants**: Testing showed that vivo's preinstalled variant (`com.baidu.carlife.vivo`) cannot be launched standalone and keeps failing. Other phones, OS versions, and OEM car-link components still require per-device verification and adaptation.
 
 ## Quick start
 
 1. Enable Wi-Fi on the phone and put the dashboard into its projection or connected navigation mode.
-2. From CarWithin's home screen, open Current output, select the dashboard profile, scan, and connect to your dashboard. Grant Android's nearby-device or location permission when prompted.
-3. Return home and tap Start local CarLife. After opening Car+, return to CarWithin to view the interface or enter fullscreen. The app sends video to the connected dashboard and tries to reconnect to the last verified dashboard on a later launch.
-4. If the dashboard stays blank, try the moving test pattern in Current output. Stop CarLife from the home screen when finished.
+2. [OPPO users can skip] On other Android phones, install the official standalone **Baidu CarLife+** (`com.baidu.carlife`), open it once manually, and accept its user agreement and required permissions.
+3. From CarWithin's home screen, open Current output, select the dashboard profile, scan, and connect to your dashboard. Grant Android's nearby-device or location permission when prompted.
+4. Return home, verify the subtitle shows **OPPO Car+** or **百度 CarLife+**, and tap Start local CarLife.
+   - **OPPO Car+**: After opening Car+, return to CarWithin to view the interface or enter fullscreen.
+   - **Baidu CarLife+**: CarWithin automatically launches Baidu CarLife+ and tries to bring itself back to the foreground once video negotiation succeeds. On a warm reconnect while the local port is still listening, it connects directly without covering the preview.
+   - On some ROMs (such as vivo OriginOS), the system may show a one-time chooser ("Smart Car" vs "Other Car Systems") on first launch; choose **Other Car Systems** ("使用其他车载"). If the system restricts cross-app launches or background-to-foreground switching, grant permission or switch back to CarWithin manually.
+5. The app sends video to the connected dashboard and tries to reconnect to the last verified dashboard on a later launch. If the dashboard stays blank, try the moving test pattern in Current output. Stop CarLife from the home screen when finished.
 
 Settings offers 20, 25, and 30 FPS for local CarLife and the Ninebot 5-inch profile. Actual rates depend on the phone and dashboard. Other profiles use their own presets.
 
@@ -21,10 +32,14 @@ Settings offers 20, 25, and 30 FPS for local CarLife and the Ninebot 5-inch prof
 
 | Device or feature | Verification |
 |---|---|
-| OPPO PHB110, Android 16 | Local CarLife display and touch input verified |
+| OPPO PHB110, Android 16 (OPPO Car+) | Local CarLife display and touch input verified |
 | Ninebot KZ110 5-inch | CarLife display verified through the OPPO phone |
+| vivo X200 Pro mini + Baidu CarLife+ (v8.9.5) | Local CarLife display, touch input, fullscreen switch, and warm reconnect verified |
+| Samsung Galaxy Z Flip4 (SM-F7210) + Baidu CarLife+ (v8.9.5) | Local CarLife display verified (dashboard projection pending on this phone) |
+| ZEEHO 6.2-inch (via ZEEHO AE5i + vivo X200 Pro mini) | Local CarLife dashboard projection verified |
+| Other Android phones + Baidu CarLife+ (`com.baidu.carlife`) | Expected to work in principle; ROM background/launch policies require per-device verification |
 | Ninebot 7-inch and 4.3-inch | Experimental profiles, hardware verification pending |
-| Tailing 4.3-inch and ZEEHO 6.2-inch | Protocol presets included, CarWithin hardware verification pending |
+| Tailing 4.3-inch | Protocol preset included, CarWithin hardware verification pending |
 
 ## Build from source
 

@@ -1,5 +1,6 @@
 package com.example.carwithin
 
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.update
 import java.util.concurrent.Executors
 
 internal data class ProjectionState(
+    val hostTitle: String = LocalCarLifeHost.UNKNOWN.title,
     val source: String = "CarLife 未连接",
     val connection: String = "仪表未连接",
     val output: String = "投屏未开始",
@@ -52,6 +54,7 @@ class ProjectionService : Service() {
     private var previewSurface: Surface? = null
     private lateinit var p2p: P2pController
     private var route: P2pController.Route? = null
+    private var host: LocalCarLifeHost = LocalCarLifeHost.UNKNOWN
     private var source: CarLifeSession? = null
     private var output: InstrumentOutput? = null
     private var foreground = false
@@ -61,10 +64,14 @@ class ProjectionService : Service() {
     override fun onCreate() {
         super.onCreate()
 
+        host = LocalCarLifeHost.detect(this)
         val savedModel = InstrumentModel.entries.find { it.name == settings.getString("model", null) }
         mutableState.update {
-            it.copy(fps = settings.getInt("fps", 20).takeIf { fps -> fps in listOf(20, 25, 30) } ?: 20,
-                model = savedModel ?: it.model)
+            it.copy(
+                hostTitle = host.title,
+                fps = settings.getInt("fps", 20).takeIf { fps -> fps in listOf(20, 25, 30) } ?: 20,
+                model = savedModel ?: it.model,
+            )
         }
         p2p = P2pController(this, object : P2pController.Listener {
             override fun log(message: String) = record(message)
@@ -126,17 +133,42 @@ class ProjectionService : Service() {
         settings.edit().putInt("fps", fps).apply()
     }
 
-    internal fun startCarLife(withInstrument: Boolean = false, canReconnect: Boolean = false) {
+    internal fun startCarLife(
+        withInstrument: Boolean = false,
+        canReconnect: Boolean = false,
+        launchHost: Boolean = false,
+        activity: Activity? = null,
+    ) {
         if (source != null) return
         if (state.value.testPattern) stopOutput()
         keepRunning()
+        host = LocalCarLifeHost.detect(this)
         val session = CarLifeSession(state.value.fps)
         source = session
         autoOutput = withInstrument
         session.attach(previewSurface)
-        mutableState.update { it.copy(carLifeRunning = true, source = "等待 Car+ 的本机 CarLife 连接") }
+        mutableState.update {
+            it.copy(
+                hostTitle = host.title,
+                carLifeRunning = true,
+                source = "等待 ${host.title} 的本机 CarLife 连接",
+            )
+        }
         receiver.execute { session.link.connect(45_000) }
         if (autoOutput) prepareInstrument(canReconnect)
+        if (launchHost) {
+            if (host.delaysLaunchForWarmReconnect) {
+                // If Baidu CarLife+ is already listening locally (warm reconnect), connect directly
+                // without bringing its Activity over our preview.
+                main.postDelayed({
+                    if (source === session && !session.hasConnected) {
+                        host.launch(activity, this, ::record)
+                    }
+                }, 350)
+            } else {
+                host.launch(activity, this, ::record)
+            }
+        }
         main.postDelayed({
             if (source === session && !session.hasPicture) {
                 receiver.execute { session.link.requestKeyframe() }
@@ -144,9 +176,16 @@ class ProjectionService : Service() {
         }, 50_000)
         main.postDelayed({
             if (source === session && !session.hasPicture) {
-                finishSource(session, "等待 CarLife 首帧超时，请检查 Car+ 版本和车联界面")
+                finishSource(session, "等待 CarLife 首帧超时，请检查 ${host.title} 版本和车联界面")
             }
         }, 75_000)
+    }
+
+    private fun bringSelfToFrontIfNeeded() {
+        if (previewSurface?.isValid == true) return
+        val intent = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        runCatching { startActivity(intent) }
     }
 
     private fun prepareInstrument(canReconnect: Boolean) {
@@ -328,13 +367,21 @@ class ProjectionService : Service() {
         private var height = InstrumentOutput.HEIGHT
         private var lastPts = 0L
         private var lastReport = 0L
+        private var formatErrors = 0
         private var closed = false
+        @Volatile var hasConnected = false
+            private set
         @Volatile var hasPicture = false
             private set
 
-        override fun onState(message: String) = dispatch {
-            mutableState.update { it.copy(source = message) }
-            record(message)
+        override fun onState(message: String) {
+            if (message.contains("连通") || message.contains("协商") || message.contains("已请求")) {
+                hasConnected = true
+            }
+            dispatch {
+                mutableState.update { it.copy(source = message) }
+                record(message)
+            }
         }
 
         @Synchronized
@@ -345,7 +392,15 @@ class ProjectionService : Service() {
             }
             this.width = width
             this.height = height
-            dispatch { mutableState.update { it.copy(width = width, height = height) } }
+            dispatch {
+                mutableState.update { it.copy(width = width, height = height) }
+                if (host.bringsSelfToFrontOnVideoInit) {
+                    bringSelfToFrontIfNeeded()
+                    main.postDelayed({
+                        if (source === this) bringSelfToFrontIfNeeded()
+                    }, 600)
+                }
+            }
             onState("CarLife 已协商 " + width + "×" + height + " · " + fps + " FPS，等待画面")
         }
 
@@ -367,7 +422,10 @@ class ProjectionService : Service() {
                 feedInstrument(bytes, key)
                 report()
             } catch (error: Exception) {
-                dispatch { finishSource(this, "CarLife 视频格式异常 · " + error.message) }
+                formatErrors++
+                if (formatErrors <= 5 || formatErrors % 60 == 0) {
+                    dispatch { record("跳过无法解析的视频帧（第 " + formatErrors + " 次）· " + error.message) }
+                }
             }
         }
 
