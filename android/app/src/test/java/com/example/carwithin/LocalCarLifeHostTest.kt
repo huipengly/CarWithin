@@ -12,17 +12,71 @@ class LocalCarLifeHostTest {
         assertEquals(LocalCarLifeHost.OPPO, host)
         assertEquals("OPPO Car+", host.title)
         assertFalse(host.delaysLaunchForWarmReconnect)
+        assertFalse(host.bringsSelfToFrontOnConnected)
         assertFalse(host.bringsSelfToFrontOnVideoInit)
+        assertEquals(45_000L, host.connectTimeoutMs)
     }
 
     @Test
-    fun prefersOppoCarPlusOverStandaloneBaiduCarLife() {
+    fun prefersOppoCarPlusOverVivoAndStandaloneBaiduCarLife() {
         val installed = setOf(
             LocalCarLifeHost.OPPO_CAR_PLUS_PACKAGE,
+            LocalCarLifeHost.VIVO_CAR_LAUNCHER_PACKAGE,
+            LocalCarLifeHost.VIVO_CARLIFE_PACKAGE,
             LocalCarLifeHost.BAIDU_CARLIFE_PACKAGE,
         )
         val host = LocalCarLifeHost.detect { it in installed }
         assertEquals(LocalCarLifeHost.OPPO, host)
+    }
+
+    @Test
+    fun detectsVivoJoviInCarWhenBothSystemPackagesInstalled() {
+        val installed = setOf(
+            LocalCarLifeHost.VIVO_CAR_LAUNCHER_PACKAGE,
+            LocalCarLifeHost.VIVO_CARLIFE_PACKAGE,
+            LocalCarLifeHost.BAIDU_CARLIFE_PACKAGE,
+        )
+        val host = LocalCarLifeHost.detect { it in installed }
+        assertEquals(LocalCarLifeHost.VIVO_JOVI, host)
+        assertEquals("vivo Jovi InCar", host.title)
+        assertTrue(host.delaysLaunchForWarmReconnect)
+        assertTrue(host.bringsSelfToFrontOnConnected)
+        assertTrue(host.bringsSelfToFrontOnVideoInit)
+        assertEquals(60_000L, host.connectTimeoutMs)
+        assertEquals(
+            listOf(LocalCarLifeHost.VIVO_JOVI, LocalCarLifeHost.BAIDU_CARLIFE),
+            LocalCarLifeHost.detectAll { it in installed },
+        )
+    }
+
+    @Test
+    fun requiresBothVivoPackagesForVivoJoviDetection() {
+        val onlyLauncher = setOf(
+            LocalCarLifeHost.VIVO_CAR_LAUNCHER_PACKAGE,
+            LocalCarLifeHost.BAIDU_CARLIFE_PACKAGE,
+        )
+        assertEquals(LocalCarLifeHost.BAIDU_CARLIFE, LocalCarLifeHost.detect { it in onlyLauncher })
+    }
+
+    @Test
+    fun resolvesPreferredHostWhenAvailableAndFallsBackOtherwise() {
+        val installed = setOf(
+            LocalCarLifeHost.VIVO_CAR_LAUNCHER_PACKAGE,
+            LocalCarLifeHost.VIVO_CARLIFE_PACKAGE,
+            LocalCarLifeHost.BAIDU_CARLIFE_PACKAGE,
+        )
+        assertEquals(
+            LocalCarLifeHost.BAIDU_CARLIFE,
+            LocalCarLifeHost.resolve(LocalCarLifeHost.BAIDU_CARLIFE) { it in installed },
+        )
+        assertEquals(
+            LocalCarLifeHost.VIVO_JOVI,
+            LocalCarLifeHost.resolve(LocalCarLifeHost.OPPO) { it in installed },
+        )
+        assertEquals(
+            LocalCarLifeHost.VIVO_JOVI,
+            LocalCarLifeHost.resolve(null) { it in installed },
+        )
     }
 
     @Test
@@ -31,6 +85,7 @@ class LocalCarLifeHostTest {
         assertEquals(LocalCarLifeHost.BAIDU_CARLIFE, host)
         assertEquals("百度 CarLife+", host.title)
         assertTrue(host.delaysLaunchForWarmReconnect)
+        assertFalse(host.bringsSelfToFrontOnConnected)
         assertTrue(host.bringsSelfToFrontOnVideoInit)
     }
 
@@ -100,6 +155,64 @@ class LocalCarLifeHostTest {
     }
 
     @Test
+    fun vivoJoviLaunchPrefersCarLifeWlanAction() {
+        val actions = mutableListOf<String>()
+        val components = mutableListOf<Pair<String, String>>()
+        val logs = mutableListOf<String>()
+
+        LocalCarLifeHost.VIVO_JOVI.launchWith(
+            startAction = { action ->
+                actions += action
+                true
+            },
+            startComponent = { pkg, cls ->
+                components += pkg to cls
+                true
+            },
+            startPackage = { false },
+            onLog = { logs += it },
+        )
+
+        assertEquals(listOf(LocalCarLifeHost.VIVO_CARLIFE_WLAN_ACTION), actions)
+        assertTrue(components.isEmpty())
+        assertEquals(1, logs.size)
+        assertTrue(logs.single().contains("WLAN 直连"))
+    }
+
+    @Test
+    fun vivoJoviLaunchFallsBackToComponentThenWirelessGuide() {
+        val actions = mutableListOf<String>()
+        val components = mutableListOf<Pair<String, String>>()
+        val logs = mutableListOf<String>()
+
+        LocalCarLifeHost.VIVO_JOVI.launchWith(
+            startAction = { action ->
+                actions += action
+                action == LocalCarLifeHost.VIVO_CARLIFE_WIRELESS_ACTION
+            },
+            startComponent = { pkg, cls ->
+                components += pkg to cls
+                false
+            },
+            startPackage = { false },
+            onLog = { logs += it },
+        )
+
+        assertEquals(
+            listOf(
+                LocalCarLifeHost.VIVO_CARLIFE_WLAN_ACTION,
+                LocalCarLifeHost.VIVO_CARLIFE_WIRELESS_ACTION,
+            ),
+            actions,
+        )
+        assertEquals(
+            listOf(LocalCarLifeHost.VIVO_CAR_LAUNCHER_PACKAGE to LocalCarLifeHost.VIVO_CARLIFE_WLAN_ACTIVITY),
+            components,
+        )
+        assertEquals(listOf("已打开 vivo Jovi InCar 无线连接页，请点击「开始连接」"), logs)
+    }
+
+    @Test
     fun baiduCarLifeLaunchTriesDirectActivityFirst() {
         val components = mutableListOf<Pair<String, String>>()
         val packages = mutableListOf<String>()
@@ -149,6 +262,10 @@ class LocalCarLifeHostTest {
         val logs = mutableListOf<String>()
 
         LocalCarLifeHost.UNKNOWN.launchWith(
+            startAction = {
+                launched = true
+                true
+            },
             startComponent = { _, _ ->
                 launched = true
                 true

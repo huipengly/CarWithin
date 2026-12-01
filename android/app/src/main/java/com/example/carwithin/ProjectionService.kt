@@ -24,6 +24,8 @@ import java.util.concurrent.Executors
 
 internal data class ProjectionState(
     val hostTitle: String = LocalCarLifeHost.UNKNOWN.title,
+    val hostPreference: LocalCarLifeHost? = null,
+    val availableHosts: List<LocalCarLifeHost> = emptyList(),
     val source: String = "CarLife 未连接",
     val connection: String = "仪表未连接",
     val output: String = "投屏未开始",
@@ -55,6 +57,7 @@ class ProjectionService : Service() {
     private lateinit var p2p: P2pController
     private var route: P2pController.Route? = null
     private var host: LocalCarLifeHost = LocalCarLifeHost.UNKNOWN
+    private var hostPreference: LocalCarLifeHost? = null
     private var source: CarLifeSession? = null
     private var output: InstrumentOutput? = null
     private var foreground = false
@@ -64,11 +67,16 @@ class ProjectionService : Service() {
     override fun onCreate() {
         super.onCreate()
 
-        host = LocalCarLifeHost.detect(this)
+        hostPreference = LocalCarLifeHost.entries
+            .find { it != LocalCarLifeHost.UNKNOWN && it.name == settings.getString("host", null) }
+        val availableHosts = LocalCarLifeHost.detectAll(this)
+        host = LocalCarLifeHost.resolve(this, hostPreference)
         val savedModel = InstrumentModel.entries.find { it.name == settings.getString("model", null) }
         mutableState.update {
             it.copy(
                 hostTitle = host.title,
+                hostPreference = hostPreference,
+                availableHosts = availableHosts,
                 fps = settings.getInt("fps", 20).takeIf { fps -> fps in listOf(20, 25, 30) } ?: 20,
                 model = savedModel ?: it.model,
             )
@@ -127,6 +135,27 @@ class ProjectionService : Service() {
 
     internal fun disconnect() = p2p.disconnect()
 
+    internal fun selectHostPreference(preferred: LocalCarLifeHost?) {
+        if (source != null || output != null) return
+        hostPreference = preferred?.takeIf { it != LocalCarLifeHost.UNKNOWN }
+        val editor = settings.edit()
+        if (hostPreference == null) editor.remove("host") else editor.putString("host", hostPreference?.name)
+        editor.apply()
+        refreshHost()
+    }
+
+    private fun refreshHost() {
+        val availableHosts = LocalCarLifeHost.detectAll(this)
+        host = LocalCarLifeHost.resolve(this, hostPreference)
+        mutableState.update {
+            it.copy(
+                hostTitle = host.title,
+                hostPreference = hostPreference,
+                availableHosts = availableHosts,
+            )
+        }
+    }
+
     internal fun selectFps(fps: Int) {
         if (source != null || output != null || fps !in listOf(20, 25, 30)) return
         mutableState.update { it.copy(fps = fps) }
@@ -142,31 +171,32 @@ class ProjectionService : Service() {
         if (source != null) return
         if (state.value.testPattern) stopOutput()
         keepRunning()
-        host = LocalCarLifeHost.detect(this)
+        refreshHost()
+        val activeHost = host
         val session = CarLifeSession(state.value.fps)
         source = session
         autoOutput = withInstrument
         session.attach(previewSurface)
         mutableState.update {
             it.copy(
-                hostTitle = host.title,
+                hostTitle = activeHost.title,
                 carLifeRunning = true,
-                source = "等待 ${host.title} 的本机 CarLife 连接",
+                source = "等待 ${activeHost.title} 的本机 CarLife 连接",
             )
         }
-        receiver.execute { session.link.connect(45_000) }
+        receiver.execute { session.link.connect(activeHost.connectTimeoutMs) }
         if (autoOutput) prepareInstrument(canReconnect)
         if (launchHost) {
-            if (host.delaysLaunchForWarmReconnect) {
-                // If Baidu CarLife+ is already listening locally (warm reconnect), connect directly
+            if (activeHost.delaysLaunchForWarmReconnect) {
+                // If the local CarLife host is already listening (warm reconnect), connect directly
                 // without bringing its Activity over our preview.
                 main.postDelayed({
                     if (source === session && !session.hasConnected) {
-                        host.launch(activity, this, ::record)
+                        activeHost.launch(activity, this, ::record)
                     }
                 }, 350)
             } else {
-                host.launch(activity, this, ::record)
+                activeHost.launch(activity, this, ::record)
             }
         }
         main.postDelayed({
@@ -176,9 +206,9 @@ class ProjectionService : Service() {
         }, 50_000)
         main.postDelayed({
             if (source === session && !session.hasPicture) {
-                finishSource(session, "等待 CarLife 首帧超时，请检查 ${host.title} 版本和车联界面")
+                finishSource(session, "等待 CarLife 首帧超时，请检查 ${activeHost.title} 版本和车联界面")
             }
-        }, 75_000)
+        }, activeHost.firstFrameTimeoutMs)
     }
 
     private fun bringSelfToFrontIfNeeded() {
@@ -355,6 +385,7 @@ class ProjectionService : Service() {
     private inner class CarLifeSession(fps: Int) : CarLifeLink.Callback, H264Decoder.Listener {
         val link = CarLifeLink(this, InstrumentOutput.WIDTH, InstrumentOutput.HEIGHT, fps)
         private val surfaceDecoder = SurfaceAvcDecoder(main)
+        private val audioPlayer = CarLifeAudioPlayer(this@ProjectionService) { record(it) }
         private var instrumentDecoder: H264Decoder? = null
         private var instrumentWaitingForKey = false
         private var sps: ByteArray? = null
@@ -375,12 +406,20 @@ class ProjectionService : Service() {
             private set
 
         override fun onState(message: String) {
-            if (message.contains("连通") || message.contains("协商") || message.contains("已请求")) {
+            val justConnected = !hasConnected &&
+                (message.contains("连通") || message.contains("协商") || message.contains("已请求"))
+            if (justConnected) {
                 hasConnected = true
             }
             dispatch {
                 mutableState.update { it.copy(source = message) }
                 record(message)
+                if (justConnected && host.bringsSelfToFrontOnConnected) {
+                    bringSelfToFrontIfNeeded()
+                    main.postDelayed({
+                        if (source === this) bringSelfToFrontIfNeeded()
+                    }, 400)
+                }
             }
         }
 
@@ -434,6 +473,18 @@ class ProjectionService : Service() {
         override fun onDecoderError(message: String) = dispatch {
             stopOutput("仪表转码失败 · " + message)
             record(message)
+        }
+
+        override fun onAudioInit(tts: Boolean, sampleRate: Int, channelConfig: Int, sampleFormat: Int) {
+            if (!closed) audioPlayer.init(tts, sampleRate, channelConfig, sampleFormat)
+        }
+
+        override fun onAudioData(tts: Boolean, pcm: ByteArray) {
+            if (!closed) audioPlayer.write(tts, pcm)
+        }
+
+        override fun onAudioControl(tts: Boolean, messageId: Int) {
+            if (!closed) audioPlayer.control(tts, messageId)
         }
 
         override fun onBitmap(bitmap: Bitmap) = preview.update(bitmap)
@@ -507,6 +558,7 @@ class ProjectionService : Service() {
         fun close() {
             closed = true
             link.stop()
+            audioPlayer.release()
             surfaceDecoder.closeCodec()
             instrumentDecoder?.release()
             instrumentDecoder = null

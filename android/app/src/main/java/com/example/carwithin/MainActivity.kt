@@ -277,6 +277,25 @@ class MainActivity : ComponentActivity() {
                                 Group("连接与画面") {
                                     Setting(Icons.Outlined.Share, Blue, "当前输出", state.model.title) { showOutput(Page.SETTINGS) }
                                     Rule()
+                                    var hostExpanded by remember { mutableStateOf(false) }
+                                    val hostDetail = if (state.hostPreference == null) "自动（${state.hostTitle}）" else state.hostTitle
+                                    Box {
+                                        Setting(Icons.Outlined.Settings, Blue, "本机 CarLife", hostDetail,
+                                            enabled = idle && state.availableHosts.isNotEmpty()) { hostExpanded = true }
+                                        DropdownMenu(hostExpanded, { hostExpanded = false }) {
+                                            DropdownMenuItem(text = { Text("自动（优先原生车联）") }, onClick = {
+                                                service?.selectHostPreference(null)
+                                                hostExpanded = false
+                                            })
+                                            state.availableHosts.forEach { option ->
+                                                DropdownMenuItem(text = { Text(option.title) }, onClick = {
+                                                    service?.selectHostPreference(option)
+                                                    hostExpanded = false
+                                                })
+                                            }
+                                        }
+                                    }
+                                    Rule()
                                     var expanded by remember { mutableStateOf(false) }
                                     Box {
                                         Setting(ImageVector.vectorResource(R.drawable.ic_frame_speed), Indigo, "画面帧率", "${state.fps} FPS",
