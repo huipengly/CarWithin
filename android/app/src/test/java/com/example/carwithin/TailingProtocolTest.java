@@ -52,4 +52,27 @@ public class TailingProtocolTest {
     @Test(expected=IllegalArgumentException.class) public void tailingCannotUseH264() {
         new StreamProfile(480,272,20,1500000,0,StreamProfile.Scale.FIT,StreamProfile.Codec.H264,80,StreamProfile.Transport.TAILING_TCP);
     }
+    @Test public void zeehoAe5iNegotiatesReportedSizeAndWireReply() {
+        StreamProfile ae5i = StreamProfile.zeehoAE5i();
+        int[][] accepted = {{1024,600},{1024,480},{1024,484},{1024,488},{1920,1080},{2048,968}};
+        for (int[] size : accepted) {
+            assertArrayEquals(size, TailingProtocol.negotiateSize(ae5i, size[0], size[1]));
+        }
+        int[][] rejected = {{1023,600},{1024,599},{600,1024},{800,480},{2560,1080},{2048,1080}};
+        for (int[] size : rejected) {
+            assertNull(TailingProtocol.negotiateSize(ae5i, size[0], size[1]));
+        }
+        assertArrayEquals(new byte[]{2,0,0,0,0x00,0x04,0x58,0x02},
+                TailingProtocol.mediaConfiguration(ae5i.width(), ae5i.height(), true));
+
+        StreamProfile zeeho62 = StreamProfile.zeeho62();
+        assertArrayEquals(new int[]{1024,480}, TailingProtocol.negotiateSize(zeeho62, 1024, 480));
+        assertArrayEquals(new int[]{1024,484}, TailingProtocol.negotiateSize(zeeho62, 1024, 484));
+        assertArrayEquals(new int[]{1024,480}, TailingProtocol.negotiateSize(zeeho62, 1024, 488));
+        assertNull(TailingProtocol.negotiateSize(zeeho62, 1024, 600));
+
+        StreamProfile tailing = StreamProfile.tailing43();
+        assertArrayEquals(new int[]{480,272}, TailingProtocol.negotiateSize(tailing, 480, 272));
+        assertNull(TailingProtocol.negotiateSize(tailing, 1024, 600));
+    }
 }

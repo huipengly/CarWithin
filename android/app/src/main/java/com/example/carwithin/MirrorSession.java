@@ -36,7 +36,7 @@ public final class MirrorSession {
     public MirrorSession(android.content.Context context,P2pController.Route route,File capture,boolean repeatKey,StreamProfile profile,FrameSource source,Listener listener) {
         this.context=context.getApplicationContext();this.route=route;this.capture=capture;this.repeatKey=repeatKey;this.profile=profile;this.listener=listener;
         this.source=source!=null?source:(canvas,paint,frame)->{
-            canvas.save();canvas.scale(profile.width()/848f,profile.height()/480f);TestPattern.draw(canvas,paint,frame,profile.fps());canvas.restore();return true;
+            canvas.save();canvas.scale(canvas.getWidth()/848f,canvas.getHeight()/480f);TestPattern.draw(canvas,paint,frame,profile.fps());canvas.restore();return true;
         };
     }
     public void stop() {
@@ -76,16 +76,18 @@ public final class MirrorSession {
                     (route.network()==null?"（P2P 本地地址绑定）":"（P2P Network 绑定）"));
             }
             if(capture!=null)saved=new FileOutputStream(capture);
-            int width=profile.width(),height=profile.height();
+            int width=pxc!=null?pxc.negotiatedWidth():profile.width();
+            int height=pxc!=null?pxc.negotiatedHeight():profile.height();
+            StreamProfile activeProfile=profile.withSize(width,height);
             MediaFormat format=MediaFormat.createVideoFormat("video/avc",width,height);
             format.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-            format.setInteger(MediaFormat.KEY_BIT_RATE,profile.bitrate());format.setInteger(MediaFormat.KEY_FRAME_RATE,profile.fps());
+            format.setInteger(MediaFormat.KEY_BIT_RATE,activeProfile.bitrate());format.setInteger(MediaFormat.KEY_FRAME_RATE,activeProfile.fps());
             format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1);
             format.setInteger(MediaFormat.KEY_PRIORITY,0);
             format.setInteger(MediaFormat.KEY_LATENCY,1); // Encoder hint; actual support is device dependent.
             if(Build.VERSION.SDK_INT>=29)format.setInteger(MediaFormat.KEY_MAX_B_FRAMES,0);
             format.setInteger(MediaFormat.KEY_PROFILE,MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
-            int level=profile.avcLevel();
+            int level=activeProfile.avcLevel();
             format.setInteger(MediaFormat.KEY_LEVEL,level==30?MediaCodecInfo.CodecProfileLevel.AVCLevel3:level==31?MediaCodecInfo.CodecProfileLevel.AVCLevel31:MediaCodecInfo.CodecProfileLevel.AVCLevel4);
             String name=new MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(format);
             try {

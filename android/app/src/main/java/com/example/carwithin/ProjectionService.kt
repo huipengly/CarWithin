@@ -73,12 +73,15 @@ class ProjectionService : Service() {
         host = LocalCarLifeHost.resolve(this, hostPreference)
         val savedModel = InstrumentModel.entries.find { it.name == settings.getString("model", null) }
         mutableState.update {
+            val activeModel = savedModel ?: it.model
             it.copy(
                 hostTitle = host.title,
                 hostPreference = hostPreference,
                 availableHosts = availableHosts,
                 fps = settings.getInt("fps", 20).takeIf { fps -> fps in listOf(20, 25, 30) } ?: 20,
-                model = savedModel ?: it.model,
+                model = activeModel,
+                width = activeModel.carLifeWidth,
+                height = activeModel.carLifeHeight,
             )
         }
         p2p = P2pController(this, object : P2pController.Listener {
@@ -122,7 +125,13 @@ class ProjectionService : Service() {
 
     internal fun selectModel(model: InstrumentModel) {
         if (state.value.connecting || route != null) return
-        mutableState.update { it.copy(model = model) }
+        mutableState.update {
+            it.copy(
+                model = model,
+                width = if (it.carLifeRunning) it.width else model.carLifeWidth,
+                height = if (it.carLifeRunning) it.height else model.carLifeHeight,
+            )
+        }
         settings.edit().putString("model", model.name).apply()
     }
 
@@ -173,7 +182,13 @@ class ProjectionService : Service() {
         keepRunning()
         refreshHost()
         val activeHost = host
-        val session = CarLifeSession(state.value.fps)
+        val activeModel = state.value.model
+        val requestFps = if (activeModel == InstrumentModel.ZEEHO_AE5I) {
+            maxOf(state.value.fps, activeModel.profile.fps())
+        } else {
+            state.value.fps
+        }
+        val session = CarLifeSession(activeModel.carLifeWidth, activeModel.carLifeHeight, requestFps)
         source = session
         autoOutput = withInstrument
         session.attach(previewSurface)
@@ -382,8 +397,8 @@ class ProjectionService : Service() {
         super.onDestroy()
     }
 
-    private inner class CarLifeSession(fps: Int) : CarLifeLink.Callback, H264Decoder.Listener {
-        val link = CarLifeLink(this, InstrumentOutput.WIDTH, InstrumentOutput.HEIGHT, fps)
+    private inner class CarLifeSession(reqWidth: Int, reqHeight: Int, fps: Int) : CarLifeLink.Callback, H264Decoder.Listener {
+        val link = CarLifeLink(this, reqWidth, reqHeight, fps)
         private val surfaceDecoder = SurfaceAvcDecoder(main)
         private val audioPlayer = CarLifeAudioPlayer(this@ProjectionService) { record(it) }
         private var instrumentDecoder: H264Decoder? = null
@@ -394,8 +409,8 @@ class ProjectionService : Service() {
         private var lastReceived = 0L
         private var lastRendered = 0L
         private var lastRequested = 0L
-        private var width = InstrumentOutput.WIDTH
-        private var height = InstrumentOutput.HEIGHT
+        private var width = reqWidth
+        private var height = reqHeight
         private var lastPts = 0L
         private var lastReport = 0L
         private var formatErrors = 0

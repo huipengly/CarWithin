@@ -50,6 +50,22 @@ public class ProfileTest {
     }
     @Test(expected=IllegalArgumentException.class) public void oddSizeRejected(){new StreamProfile(849,480,20,1500000,0,StreamProfile.Scale.FIT);}
     @Test(expected=IllegalArgumentException.class) public void excessivePixelsRejected(){new StreamProfile(1920,1920,20,1500000,0,StreamProfile.Scale.FIT);}
+    @Test public void zeehoAe5iPresetRoundTripsAndComputesLevel() {
+        StreamProfile ae5i = StreamProfile.zeehoAE5i();
+        assertEquals(1024, ae5i.width());
+        assertEquals(600, ae5i.height());
+        assertEquals(25, ae5i.fps());
+        assertEquals(3750000, ae5i.bitrate());
+        assertEquals(StreamProfile.Transport.ZEEHO_TCP, ae5i.transport());
+        assertEquals(31, ae5i.avcLevel());
+        assertEquals(ae5i, StreamProfile.decode(ae5i.encode()));
+        assertTrue(ae5i.label().contains("AE5i Pro"));
+        assertArrayEquals(new float[]{0,0,1024,600}, ae5i.rect(1024, 600), .01f);
+        assertArrayEquals(new float[]{0,0,1024,488}, ae5i.rect(1024, 488, 1024, 488), .01f);
+        StreamProfile resized = ae5i.withSize(1024, 488);
+        assertEquals(1024, resized.width());
+        assertEquals(488, resized.height());
+    }
     @Test public void candidateHintDoesNotImplyIdentityOrResolution() {
         assertTrue(DeviceCatalog.ninebotCandidate("DIRECT-9c4hTest"));
         assertTrue(DeviceCatalog.ninebotCandidate("DIRECT-9c4hOther"));

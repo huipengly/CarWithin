@@ -33,7 +33,11 @@ final class TailingConnection implements AutoCloseable {
     private KeyPair keys;
     private volatile String instrumentIdentity;
     private volatile byte[] signedIdentity;
-    TailingConnection(android.content.Context context,P2pController.Route route,StreamProfile profile,MirrorSession.Listener listener){this.context=context;this.route=route;this.profile=profile;this.listener=listener;}
+    private volatile int mediaWidth;
+    private volatile int mediaHeight;
+    TailingConnection(android.content.Context context,P2pController.Route route,StreamProfile profile,MirrorSession.Listener listener){this.context=context;this.route=route;this.profile=profile;this.listener=listener;this.mediaWidth=profile.width();this.mediaHeight=profile.height();}
+    int negotiatedWidth(){return mediaWidth;}
+    int negotiatedHeight(){return mediaHeight;}
     private <T extends Closeable> T track(T c)throws IOException {
         resources.add(c);if(closed){c.close();throw new IOException("台铃会话已停止");}return c;
     }
@@ -99,7 +103,12 @@ final class TailingConnection implements AutoCloseable {
                 switch(cmd) {
                     case 0x10000:case 0x20000:case 0x10740:case 0x10040:case 0x70000000:break;
                     case 0x10690:case 0x10780:case 0x103e0:
+                    case 0x103b0:case 0x103a0:case 0x10470:case 0x104a0:case 0x10020:
                         if(!zeeho())throw new IOException("意外的 PXC 能力消息");
+                        break;
+                    case 0x10350:
+                        if(!zeeho())throw new IOException("意外的 PXC 按键消息");
+                        logZeehoButton(m.payload());
                         break;
                     case 0x0:case 0x20591:case 0x70000001:reply=false;break;
                     case 0x10010:
@@ -114,12 +123,23 @@ final class TailingConnection implements AutoCloseable {
                     case 0x10450:
                         long time=System.currentTimeMillis();response=new JSONObject().put("time",time).put("currentTime",time+TimeZone.getDefault().getOffset(time)).put("currentTimeZone",TimeZone.getDefault().getID()).toString();break;
                     case 0x80000010:reply=false;break;
-                    case 0x20021:case 0x20031:reply=false;break; // Responses, never requests.
-                    default:throw new IOException("未支持的 "+brand()+" 协商命令 0x"+Integer.toHexString(cmd));
+                    case 0x20021:case 0x20031:case 0x204c1:case 0x20491:case 0x20051:case 0x205a1:reply=false;break; // Responses, never requests.
+                    default:
+                        if(zeeho()) {
+                            logInput("会话控制 0x"+Integer.toHexString(cmd),m.payload());
+                            reply=false;
+                            break;
+                        }
+                        throw new IOException("未支持的 "+brand()+" 协商命令 0x"+Integer.toHexString(cmd));
                 }
                 if(reply)sendControl(s,cmd+1,response);
                 if(cmd==0x20000 && zeeho()) {
                     reverseControl=s;
+                    sendControl(s,0x204c0,"{\"state\":0,\"msg\":\"\"}");
+                    sendControl(s,0x20020,display(2));
+                    sendControl(s,0x20030,display());
+                    sendControl(s,0x20050,null);
+                    sendControl(s,0x205a0,"{\"isMaskVisible\":false}");
                     sendControl(s,0x20590,"{\"control\":1}");
                     threads.execute(()->zeehoKeepalive(s));
                 } else if(cmd==0x20000) {
@@ -171,7 +191,8 @@ final class TailingConnection implements AutoCloseable {
             .put("phoneOsVersion",Integer.toString(Build.VERSION.SDK_INT)).put("phoneOs","Android").put("package",context.getPackageName())
             .put("versionCode",BuildConfig.VERSION_CODE).put("token",0).put("pubkey",Base64.encodeToString(keys.getPublic().getEncoded(),Base64.NO_WRAP))
             .put("encryptedHUID",Base64.encodeToString(signedIdentity,Base64.NO_WRAP)).put("bluetoothName","").put("supportH264IFrame",zeeho());
-        if(zeeho())j.put("supportFunctionEx",1073741952);else j.put("supportFunction",128);
+        j.put("supportFunction",128);
+        if(zeeho())j.put("supportFunctionEx",1073741952).put("mirrorRequestReconnect",true);
         return j.toString();
     }
     private void auxiliary(Socket s)throws Exception {
@@ -184,16 +205,20 @@ final class TailingConnection implements AutoCloseable {
                 case 16:
                     if(payload.length<32)throw new IOException("台铃媒体配置过短");
                     int dimensions=ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN).getInt();
-                    int expected=zeeho()?(488<<16|1024):(272<<16|480);
-                    if(dimensions!=expected)throw new IOException("仪表媒体参数与配置不符："+(dimensions&65535)+"×"+(dimensions>>>16));
+                    int reportedWidth=dimensions&65535,reportedHeight=dimensions>>>16;
+                    int[] negotiated=TailingProtocol.negotiateSize(profile,reportedWidth,reportedHeight);
+                    if(negotiated==null)throw new IOException("仪表媒体参数与配置不符："+reportedWidth+"×"+reportedHeight);
                     if(!identified.await(5,TimeUnit.SECONDS))throw new IOException("媒体配置早于有效仪表身份");
                     byte[] echoed=Base64.decode(Arrays.copyOfRange(payload,32,payload.length),Base64.DEFAULT);
                     if(!Arrays.equals(echoed,signedIdentity))throw new IOException("台铃媒体身份回显不匹配");
                     Cipher rsa=Cipher.getInstance("RSA/ECB/PKCS1Padding");rsa.init(Cipher.DECRYPT_MODE,keys.getPublic());
                     if(!instrumentIdentity.equals(new String(rsa.doFinal(echoed),StandardCharsets.UTF_8)))throw new IOException("台铃媒体身份校验失败");
-                    byte[] response=ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(zeeho()?2:1).putShort((short)profile.width()).putShort((short)profile.height()).array();
+                    if(mediaStarted.getCount()==0 && (mediaWidth!=negotiated[0] || mediaHeight!=negotiated[1]))
+                        throw new IOException("仪表已改为 "+negotiated[0]+"×"+negotiated[1]+"，请重新连接以切换编码尺寸");
+                    mediaWidth=negotiated[0];mediaHeight=negotiated[1];
+                    byte[] response=TailingProtocol.mediaConfiguration(mediaWidth,mediaHeight,zeeho());
                     out.write(TailingProtocol.auxiliary(17,token,response));out.flush();configured=true;
-                    listener.log("台铃媒体配置已回应："+payload.length+"字节，身份回显核对通过");break;
+                    listener.log(brand()+"媒体配置已回应：仪表报告 "+reportedWidth+"×"+reportedHeight+"，回应 "+(zeeho()?"H.264":"JPEG")+" / "+mediaWidth+"×"+mediaHeight);break;
                 case 112:
                     if(!configured)throw new IOException("仪表在媒体配置前请求启动");
                     out.write(TailingProtocol.auxiliary(113,token,null));out.flush();mediaStarted.countDown();
@@ -205,12 +230,55 @@ final class TailingConnection implements AutoCloseable {
                 case 96:
                     // Only the captured single-frame pull mode is implemented; no movie credits.
                     out.write(TailingProtocol.auxiliary(97,token,"{\"supportFunction\":0}".getBytes(StandardCharsets.UTF_8)));out.flush();break;
-                case 32:break; // Do not execute screen touch commands.
+                case 32:
+                    logInput("反控 0x20",payload);
+                    break; // Do not execute screen touch commands.
                 default:
                     out.write(TailingProtocol.auxiliary(32514,token,null));out.flush();
-                    listener.log("台铃配套通道暂不支持0x"+Integer.toHexString(command));break;
+                    logInput("配套通道 0x"+Integer.toHexString(command),payload);break;
             }
         }
+    }
+    private void logZeehoButton(byte[] payload) {
+        try {
+            int len=payload.length;
+            while(len>0 && payload[len-1]==0)len--;
+            if(len>0 && payload[0]=='{') {
+                JSONObject j=new JSONObject(new String(payload,0,len,StandardCharsets.UTF_8));
+                if(j.has("code")) {
+                    int code=j.optInt("code",-1),type=j.optInt("type",-1);
+                    listener.log(String.format(Locale.US,"[输入诊断] 极核按键 0x10350: %s(0x%04x) type=%d",zeehoKeyName(code),code,type));
+                    return;
+                }
+            }
+        } catch(Exception ignored) {}
+        logInput("极核按键 0x10350",payload);
+    }
+    private static String zeehoKeyName(int code) {
+        return switch(code) {
+            case 0x1103 -> "方向左";
+            case 0x1104 -> "方向右";
+            case 0x1105 -> "方向上";
+            case 0x1106 -> "方向下";
+            case 0x1107 -> "确认/SET";
+            case 0x2012 -> "返回/BACK";
+            case 0x1040 -> "播放/暂停";
+            case 0x1041 -> "下一曲";
+            case 0x1042 -> "上一曲";
+            case 0x1050 -> "音量+";
+            case 0x1051 -> "音量-";
+            default -> "未知键";
+        };
+    }
+    private void logInput(String name,byte[] payload) {
+        int limit=Math.min(payload.length,48);
+        StringBuilder sb=new StringBuilder("[输入诊断] ").append(name).append(' ').append(payload.length).append(" 字节: ");
+        for(int i=0;i<limit;i++) {
+            if(i>0)sb.append(' ');
+            sb.append(String.format(Locale.US,"%02x",payload[i]&0xff));
+        }
+        if(payload.length>limit)sb.append(" …");
+        listener.log(sb.toString());
     }
     void send(byte[] jpeg)throws IOException {
         check();Socket s=video;if(s==null)throw new IOException("台铃视频通道未连接");

@@ -54,4 +54,25 @@ public final class TailingProtocol {
         if((packed&65535)!=16||reserved!=0||size<32||size>4096)throw new IOException("台铃配套通道头部与协议不符");
         return size;
     }
+    public static int[] negotiateSize(StreamProfile profile,int reportedWidth,int reportedHeight) {
+        if(profile.transport()==StreamProfile.Transport.TAILING_TCP) {
+            return reportedWidth==profile.width() && reportedHeight==profile.height()
+                ? new int[]{profile.width(),profile.height()} : null;
+        }
+        if(profile.transport()==StreamProfile.Transport.ZEEHO_TCP) {
+            if(profile.width()==1024 && profile.height()==480) {
+                if(reportedWidth!=1024 || (reportedHeight!=480 && reportedHeight!=484 && reportedHeight!=488))return null;
+                return reportedHeight==484 ? new int[]{1024,484} : new int[]{1024,480};
+            }
+            if(reportedWidth<1024 || reportedWidth>2048 || reportedHeight<480 || reportedHeight>1080
+                    || reportedWidth<reportedHeight || (reportedWidth&1)!=0 || (reportedHeight&1)!=0
+                    || (long)reportedWidth*reportedHeight>2073600L)return null;
+            return new int[]{reportedWidth,reportedHeight};
+        }
+        return null;
+    }
+    public static byte[] mediaConfiguration(int width,int height,boolean h264) {
+        return ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(h264?2:1).putShort((short)width).putShort((short)height).array();
+    }
 }

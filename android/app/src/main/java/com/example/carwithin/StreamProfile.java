@@ -29,7 +29,8 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
     public static StreamProfile jpeg43(){return new StreamProfile(480,272,10,1500000,0,Scale.FIT,Codec.JPEG,80);}
     public static StreamProfile tailing43(){return new StreamProfile(480,272,20,1500000,0,Scale.FIT,Codec.JPEG,80,Transport.TAILING_TCP);}
     public static StreamProfile zeeho62(){return new StreamProfile(1024,480,25,2500000,0,Scale.FIT,Codec.H264,80,Transport.ZEEHO_TCP);}
-    public String label(){return transport==Transport.ZEEHO_TCP?"极核 6.2 寸 H.264 / TCP":transport==Transport.TAILING_TCP?"台铃 4.3 寸 JPEG / TCP":codec==Codec.JPEG?"九号 4.3 寸 JPEG（测试）":transport==Transport.KCP?"九号 7 寸 H.264 / KCP（实验）":"九号 H.264";}
+    public static StreamProfile zeehoAE5i(){return new StreamProfile(1024,600,25,3750000,0,Scale.FIT,Codec.H264,80,Transport.ZEEHO_TCP);}
+    public String label(){return transport==Transport.ZEEHO_TCP?(width==1024 && height==600?"极核 AE5i Pro 6.2 寸 H.264 / TCP":"极核 6.2 寸 H.264 / TCP"):transport==Transport.TAILING_TCP?"台铃 4.3 寸 JPEG / TCP":codec==Codec.JPEG?"九号 4.3 寸 JPEG（测试）":transport==Transport.KCP?"九号 7 寸 H.264 / KCP（实验）":"九号 H.264";}
     public String encode(){return width+","+height+","+fps+","+bitrate+","+rotation+","+scale.ordinal()+","+codec.ordinal()+","+jpegQuality+","+transport.ordinal();}
     public static StreamProfile decode(String text) {
         String[] v=text.split(",");
@@ -45,21 +46,29 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
         if(mb<=3600 && mb*fps<=108000 && w*w<=3600*8 && h*h<=3600*8)return 31;
         return 40;
     }
+    public StreamProfile withSize(int width, int height) {
+        return width == this.width && height == this.height
+            ? this
+            : new StreamProfile(width, height, fps, bitrate, rotation, scale, codec, jpegQuality, transport);
+    }
     public StreamProfile {
-        if(transport==Transport.ZEEHO_TCP && (codec!=Codec.H264 || width!=1024 || height!=480))
-            throw new IllegalArgumentException("极核 TCP 模式需要 1024×480 H.264");
+        if(transport==Transport.ZEEHO_TCP && (codec!=Codec.H264 || width<1024 || width>2048 || height<480 || height>1080 || width<height))
+            throw new IllegalArgumentException("极核 TCP 模式需要 1024–2048×480–1080 横屏 H.264");
         if(transport==Transport.TAILING_TCP && codec!=Codec.JPEG)throw new IllegalArgumentException("台铃TCP模式仅支持JPEG");
-        if(width<64||height<64||width>1920||height>1920||(long)width*height>2073600||width%2!=0||height%2!=0)
-            throw new IllegalArgumentException("宽高须为64–1920之间的偶数，总像素不超过1920×1080");
+        if(width<64||height<64||width>2048||height>1920||(long)width*height>2073600||width%2!=0||height%2!=0)
+            throw new IllegalArgumentException("宽高须为偶数，总像素不超过1920×1080");
         if(fps<5||fps>30||bitrate<250000||bitrate>8000000||rotation%90!=0||rotation<0||rotation>270||scale==null||codec==null||transport==null||jpegQuality<30||jpegQuality>95)
             throw new IllegalArgumentException("帧率5–30，码率250–8000kbps，旋转0/90/180/270度");
     }
     /** Output placement in display coordinates, independent of Android so scaling can be tested. */
     public float[] rect(int sourceWidth,int sourceHeight) {
-        if(sourceWidth<=0||sourceHeight<=0)throw new IllegalArgumentException("源尺寸无效");
+        return rect(sourceWidth,sourceHeight,width,height);
+    }
+    public float[] rect(int sourceWidth,int sourceHeight,int targetWidth,int targetHeight) {
+        if(sourceWidth<=0||sourceHeight<=0||targetWidth<=0||targetHeight<=0)throw new IllegalArgumentException("源尺寸无效");
         int w=rotation%180==0?sourceWidth:sourceHeight,h=rotation%180==0?sourceHeight:sourceWidth;
-        if(scale==Scale.STRETCH)return new float[]{0,0,width,height};
-        float ratio=scale==Scale.FIT?Math.min((float)width/w,(float)height/h):Math.max((float)width/w,(float)height/h);
-        float rw=w*ratio,rh=h*ratio;return new float[]{(width-rw)/2,(height-rh)/2,(width+rw)/2,(height+rh)/2};
+        if(scale==Scale.STRETCH)return new float[]{0,0,targetWidth,targetHeight};
+        float ratio=scale==Scale.FIT?Math.min((float)targetWidth/w,(float)targetHeight/h):Math.max((float)targetWidth/w,(float)targetHeight/h);
+        float rw=w*ratio,rh=h*ratio;return new float[]{(targetWidth-rw)/2,(targetHeight-rh)/2,(targetWidth+rw)/2,(targetHeight+rh)/2};
     }
 }

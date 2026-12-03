@@ -12,12 +12,19 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
     NINEBOT_SEVEN("九号 7 寸（实验）", StreamProfile.sevenInch()),
     TAILING("台铃 4.3 寸", StreamProfile.tailing43()),
     ZEEHO("极核 6.2 寸", StreamProfile.zeeho62()),
+    ZEEHO_AE5I("极核 AE5i Pro 6.2 寸", StreamProfile.zeehoAE5i()),
     NINEBOT_JPEG("九号 4.3 寸（实验）", StreamProfile.jpeg43());
+
+    val carLifeWidth: Int
+        get() = if (this == ZEEHO_AE5I) profile.width() else InstrumentOutput.WIDTH
+
+    val carLifeHeight: Int
+        get() = if (this == ZEEHO_AE5I) profile.height() else InstrumentOutput.HEIGHT
 
     fun matches(name: String?) = when (this) {
         NINEBOT_SEVEN -> name?.matches(Regex("DIRECT-[A-Za-z0-9]{8}")) == true
         TAILING -> DeviceCatalog.tailingCandidate(name)
-        ZEEHO -> DeviceCatalog.zeehoCandidate(name)
+        ZEEHO, ZEEHO_AE5I -> DeviceCatalog.zeehoCandidate(name)
         else -> DeviceCatalog.ninebotCandidate(name)
     }
 }
@@ -57,7 +64,7 @@ internal class VideoPreview {
         override fun draw(canvas: Canvas, paint: Paint, frame: Int): Boolean = synchronized(this@VideoPreview) {
             val picture = bitmap ?: return@synchronized false
             if (drawn != serial) {
-                val bounds = profile.rect(picture.width, picture.height)
+                val bounds = profile.rect(picture.width, picture.height, canvas.width, canvas.height)
                 area.set(bounds[0], bounds[1], bounds[2], bounds[3])
                 canvas.drawColor(Color.BLACK)
                 canvas.drawBitmap(picture, null, area, this@VideoPreview.paint)
